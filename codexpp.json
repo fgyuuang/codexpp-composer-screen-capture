@@ -1,0 +1,18 @@
+{
+  "id": "composer-screen-capture",
+  "name": "聊天截图",
+  "version": "1.0.0",
+  "description": "在 Codex 输入区框选屏幕区域，可保留或临时隐藏当前窗口。截图作为附件加入原聊天草稿，不会自动发送。",
+  "engines": {
+    "codexpp": 1
+  },
+  "renderer": [
+    "renderer.js"
+  ],
+  "permissions": {
+    "routes": []
+  },
+  "backend": {
+    "script": "backend/main.mjs"
+  }
+}
