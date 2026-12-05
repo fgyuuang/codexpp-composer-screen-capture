@@ -1,6 +1,12 @@
 codexPlus.extension((ctx) => {
   const id = "composer-screen-capture";
   const label = "截图";
+  const activePage = '[data-app-shell-active-page="true"]';
+  const composerRoot = "[data-codex-composer-root]";
+  const editorSelector = '[data-composer-markdown][contenteditable="true"], [data-codex-composer][contenteditable="true"]';
+  const leadingSelector = '[data-composer-leading-controls="true"]';
+  const addContextSelector = 'button[data-composer-navigation-target="add-context"]';
+  const triggerSelector = 'button[data-composer-screen-capture-trigger]';
   const icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h-4L8 7H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/></svg>';
   const errors = {
     busy: "已有截图正在进行。",
@@ -34,16 +40,16 @@ codexPlus.extension((ctx) => {
 
   function isCurrent(job) {
     return job.editor.isConnected && job.page.isConnected &&
-      job.editor.closest('[data-app-shell-active-page="true"]') === job.page &&
+      job.editor.closest(activePage) === job.page &&
       job.page.getAttribute("data-rail-home-visit") === job.visit &&
-      job.editor.closest("[data-codex-composer-root]") === job.root &&
+      job.editor.closest(composerRoot) === job.root &&
       location.hash === job.hash && job.editor.getClientRects().length > 0;
   }
 
   async function capture(editor, hide) {
     if (pending) return;
-    const page = editor.closest('[data-app-shell-active-page="true"]');
-    const root = editor.closest("[data-codex-composer-root]");
+    const page = editor.closest(activePage);
+    const root = editor.closest(composerRoot);
     if (!page || !root || !document.hasFocus()) {
       ctx.toast(errors.foreground, { type: "warn" });
       return;
@@ -106,48 +112,75 @@ codexPlus.extension((ctx) => {
     }
   }
 
-  ctx.registerComposerAction({
-    label,
-    icon,
-    onActivate({ editor, close }) {
-      close();
-      if (menu) {
-        closeMenu(true);
-        return;
-      }
-      if (pending) {
-        ctx.toast(errors.busy, { type: "info" });
-        return;
-      }
-      const root = editor?.closest("[data-codex-composer-root]");
-      const anchor = root?.querySelector('button.codex-plus-composer-action[aria-label="截图"]');
-      if (!anchor || !root.closest('[data-app-shell-active-page="true"]')) return;
-      const popup = create("div", { id: id + "-menu", role: "menu", "aria-label": label });
-      popup.className = "codex-plus-menu-popover";
-      Object.assign(popup.style, { position: "fixed", zIndex: "10000", minWidth: "192px" });
-      for (const [hide, title] of [[false, "截图（保留当前窗口）"], [true, "截图（隐藏当前窗口）"]]) {
-        const button = create("button", { type: "button", role: "menuitem", tabindex: "-1" });
-        button.className = "codex-plus-menu-item";
-        button.textContent = title;
-        button.addEventListener("click", () => {
-          closeMenu();
-          void capture(editor, hide);
+  function openMenu(anchor) {
+    if (menu) {
+      closeMenu(true);
+      return;
+    }
+    if (pending) {
+      ctx.toast(errors.busy, { type: "info" });
+      return;
+    }
+    const root = anchor.closest(composerRoot);
+    const editor = [...(root?.querySelectorAll(editorSelector) || [])]
+      .find((el) => el.closest(composerRoot) === root && el.getClientRects().length);
+    if (!editor || !root.closest(activePage)) return;
+    const popup = create("div", { id: id + "-menu", role: "menu", "aria-label": label });
+    popup.className = "codex-plus-menu-popover";
+    Object.assign(popup.style, { position: "fixed", zIndex: "10000", minWidth: "192px" });
+    for (const [hide, title] of [[false, "截图（保留当前窗口）"], [true, "截图（隐藏当前窗口）"]]) {
+      const button = create("button", { type: "button", role: "menuitem", tabindex: "-1" });
+      button.className = "codex-plus-menu-item";
+      button.textContent = title;
+      button.addEventListener("click", () => {
+        closeMenu();
+        void capture(editor, hide);
+      });
+      popup.append(button);
+    }
+    anchor.setAttribute("aria-controls", popup.id);
+    anchor.setAttribute("aria-expanded", "true");
+    document.body.append(popup);
+    menu = { popup, anchor, editor };
+    const box = anchor.getBoundingClientRect();
+    const width = popup.offsetWidth;
+    const height = popup.offsetHeight;
+    popup.style.left = Math.max(4, Math.min(box.right - width, window.innerWidth - width - 4)) + "px";
+    popup.style.top = (box.top >= height + 6 ? box.top - height - 4 : box.bottom + 4) + "px";
+    popup.firstElementChild?.focus({ preventScroll: true });
+  }
+
+  function mountButtons() {
+    const mounted = new Set();
+    const composers = new Set();
+    for (const native of document.querySelectorAll(`${activePage} ${leadingSelector} ${addContextSelector}`)) {
+      const group = native.closest(leadingSelector);
+      const root = group?.closest(composerRoot);
+      if (!root || composers.has(root) || !native.getClientRects().length) continue;
+      composers.add(root);
+      let anchor = group.querySelector(triggerSelector);
+      if (!anchor) {
+        anchor = create("button", {
+          type: "button", title: label, "aria-label": label, "aria-haspopup": "menu",
+          "aria-expanded": "false", "data-composer-screen-capture-trigger": "",
         });
-        popup.append(button);
+        anchor.innerHTML = icon;
+        anchor.addEventListener("pointerdown", (event) => event.preventDefault());
+        anchor.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          openMenu(anchor);
+        });
+        // Keep the button inside the native controls track, including stacked composer layouts.
+        const neighbor = [...group.children].find((child) => child.contains(native));
+        neighbor.after(anchor);
       }
-      anchor.setAttribute("aria-haspopup", "menu");
-      anchor.setAttribute("aria-controls", popup.id);
-      anchor.setAttribute("aria-expanded", "true");
-      document.body.append(popup);
-      menu = { popup, anchor, editor };
-      const box = anchor.getBoundingClientRect();
-      const width = popup.offsetWidth;
-      const height = popup.offsetHeight;
-      popup.style.left = Math.max(4, Math.min(box.right - width, window.innerWidth - width - 4)) + "px";
-      popup.style.top = (box.top >= height + 6 ? box.top - height - 4 : box.bottom + 4) + "px";
-      popup.firstElementChild?.focus({ preventScroll: true });
-    },
-  });
+      mounted.add(anchor);
+    }
+    document.querySelectorAll(triggerSelector).forEach((button) => {
+      if (!mounted.has(button)) button.remove();
+    });
+  }
 
   ctx.listen(window, "pointerdown", (event) => {
     if (menu && !menu.popup.contains(event.target) && !menu.anchor.contains(event.target)) closeMenu();
@@ -171,14 +204,37 @@ codexPlus.extension((ctx) => {
       (current + buttons.length + (event.key === "ArrowDown" ? 1 : -1)) % buttons.length;
     buttons[next]?.focus({ preventScroll: true });
   }, true);
-  ctx.listen(window, "resize", () => closeMenu());
+  ctx.listen(window, "resize", () => {
+    closeMenu();
+    mountButtons();
+  });
   ctx.listen(window, "blur", () => closeMenu());
   ctx.onScan(() => {
-    if (menu && (!menu.anchor.isConnected || !menu.editor.closest('[data-app-shell-active-page="true"]'))) closeMenu();
+    mountButtons();
+    if (menu && (!menu.anchor.isConnected || !menu.editor.closest(activePage))) closeMenu();
     if (pending && !isCurrent(pending)) pending.switched = true;
   }, { phase: "light" });
-  ctx.effect(() => () => {
-    disposed = true;
-    closeMenu();
+  ctx.effect(() => {
+    const style = create("style", { id: id + "-style" });
+    style.textContent = `
+      ${triggerSelector} {
+        display: inline-grid; place-items: center; flex: 0 0 auto; align-self: center;
+        inline-size: var(--size-token-button-composer, 28px);
+        block-size: var(--size-token-button-composer, 28px);
+        padding: 0; border: 0; border-radius: 50%; background: transparent;
+        color: var(--color-text-tertiary, currentColor); cursor: pointer; -webkit-app-region: no-drag;
+      }
+      ${triggerSelector}:hover { background: var(--color-token-list-hover-background, var(--codex-plus-bg-hover)); }
+      ${triggerSelector}:focus-visible { outline: 2px solid var(--color-ring, currentColor); outline-offset: -2px; }
+      ${triggerSelector} svg { width: 16px; height: 16px; pointer-events: none; }
+    `;
+    document.head.append(style);
+    mountButtons();
+    return () => {
+      disposed = true;
+      closeMenu();
+      style.remove();
+      document.querySelectorAll(triggerSelector).forEach((button) => button.remove());
+    };
   });
 });
